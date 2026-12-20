@@ -76,7 +76,7 @@ As I no longer play CS 1.6, scanner updates are released rarely. If you are a de
 For viewing moments in the demo, I recommend using [ViewDemoHelper](https://github.com/radiusr16/view_demo_helper) or other similar programs.
 
 ## Demo Files Used for Testing
-- You can get them from the archive: https://github.com/UnrealKaraulov/UnrealDemoScanner/tree/1935a1c9ba62c998bdf74125866728b0ddf4b58b, large demo files are left there. Only short demo files without all the extras are stored in the repository.
+- Demo files are stored in a separate repository: https://github.com/UnrealKaraulov/UnrealDemoRepository
 
 ## RUSSIAN VERSION:
 [Read in Russian](README.md)

@@ -77,7 +77,7 @@
 Не является аналогом или заменой для программы EasyCheatDetector.
 
 ## Демо файлы на которых проводились проверки
-- Можете взять из архива: https://github.com/UnrealKaraulov/UnrealDemoScanner/tree/1935a1c9ba62c998bdf74125866728b0ddf4b58b , крупные демо файлы оставлены там. В репозитории хранятся только короткие демо файлы без всего лишнего.
+- Демо файлы находятся в отдельном репозитории: https://github.com/UnrealKaraulov/UnrealDemoRepository
 
 ## ENGLISH VERSION:
 [Read in English](README_EN.md)
