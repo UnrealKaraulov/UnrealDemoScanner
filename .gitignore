@@ -179,3 +179,5 @@ FalsePositive/FalseAIM82_OPENDOOR.dem
 /ReVoiceDecoder/Release/microsoft/STL
 *.command
 *.json
+/DEMO_ANALYZE_DIR
+/CURRENT_TEST

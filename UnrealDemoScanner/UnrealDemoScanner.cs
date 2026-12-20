@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
@@ -30,7 +31,7 @@ namespace DemoScanner.DG
     public static class DemoScanner
     {
         public const string PROGRAMNAME = "Unreal Demo Scanner";
-        public const string PROGRAMVERSION = "1.76.1";
+        public const string PROGRAMVERSION = "1.76.2";
 
         public static string FoundNewVersion = "";
 
@@ -168,6 +169,34 @@ namespace DemoScanner.DG
         public static float PreviousTime;
         public static float PreviousTime2;
         public static float PreviousTime3;
+
+        public static bool TimeSpeedsWindowStarted;
+        public static bool TimeSpeedsSvcTimeUpdated;
+        public static bool TimeSpeedsServerTimescaleSeen;
+        public static float TimeSpeedsWindowDemoTime;
+        public static float TimeSpeedsWindowSvcTime;
+        public static float TimeSpeedsLastSvcTime;
+        public static float TimeSpeedsMaxSvcGap;
+        public static float TimeSpeedsMaxDemoGap;
+        public static float TimeSpeedsLastDemoTime;
+        public static int TimeSpeedsMinOutSequence;
+        public static int TimeSpeedsMaxOutSequence;
+        public static int TimeSpeedsLastOutSequence;
+        public static int TimeSpeedsUniqueCmds;
+        public static float TimeSpeedsMsecSum;
+        public static float TimeSpeedsKnownMsecSum;
+        public static float TimeSpeedsKnownMsecMax;
+        public static float TimeSpeedsLastCmdTime;
+        public static float TimeSpeedsFmtSum;
+        public static int TimeSpeedsFmtFrames;
+        public static int TimeSpeedsMsecFmtHigh;
+        public static int TimeSpeedsFrames;
+        public static int TimeSpeedsZeroMsecFrames;
+        public static int TimeSpeedsSpeedStreak;
+        public static int TimeSpeedsSlowStreak;
+        public static float TimeSpeedsLastReportTime;
+        public static int TimeSpeedsServerTimescaleCount;
+        public static List<float> TimeSpeedsServerTimescaleHistory = new List<float>();
         public static List<string> whiteListCMDLIST = new List<string>();
         public static List<string> unknownCMDLIST = new List<string>();
         public static bool IsJump;
@@ -2694,6 +2723,83 @@ namespace DemoScanner.DG
             }
         }
 
+        private static byte[] ReadDemoFromZip(string zipPath, out string demoName)
+        {
+            demoName = "";
+            try
+            {
+                using (var stream = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+                {
+                    ZipArchiveEntry demoEntry = null;
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (!entry.FullName.ToLower().EndsWith(".dem"))
+                        {
+                            continue;
+                        }
+
+                        if (demoEntry != null)
+                        {
+                            var tmpcolor = Console.ForegroundColor;
+                            Console.ForegroundColor = ConsoleColor.Red;
+                            if (IsRussia)
+                            {
+                                Console.WriteLine("[ERROR] В ZIP должен быть только один .dem файл!");
+                            }
+                            else
+                            {
+                                Console.WriteLine("[ERROR] ZIP must contain only one .dem file!");
+                            }
+                            Console.ForegroundColor = tmpcolor;
+                            return null;
+                        }
+
+                        demoEntry = entry;
+                    }
+
+                    if (demoEntry == null)
+                    {
+                        var tmpcolor = Console.ForegroundColor;
+                        Console.ForegroundColor = ConsoleColor.Red;
+                        if (IsRussia)
+                        {
+                            Console.WriteLine("[ERROR] В ZIP не найден .dem файл!");
+                        }
+                        else
+                        {
+                            Console.WriteLine("[ERROR] No .dem file in ZIP!");
+                        }
+                        Console.ForegroundColor = tmpcolor;
+                        return null;
+                    }
+
+                    demoName = Path.GetFileName(demoEntry.FullName);
+                    using (var entryStream = demoEntry.Open())
+                    using (var memory = new MemoryStream())
+                    {
+                        entryStream.CopyTo(memory);
+                        return memory.ToArray();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                var tmpcolor = Console.ForegroundColor;
+                Console.ForegroundColor = ConsoleColor.Red;
+                if (IsRussia)
+                {
+                    Console.WriteLine("[ERROR] Ошибка чтения ZIP: " + ex.Message);
+                }
+                else
+                {
+                    Console.WriteLine("[ERROR] ZIP read error: " + ex.Message);
+                }
+                Console.ForegroundColor = tmpcolor;
+                return null;
+            }
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -3108,11 +3214,11 @@ namespace DemoScanner.DG
 
             if (IsRussia)
             {
-                Console.WriteLine("Перетащите демо файл в это окно или введите путь вручную:");
+                Console.WriteLine("Перетащите демо файл или ZIP архив в это окно или введите путь вручную:");
             }
             else
             {
-                Console.WriteLine("Drag & drop .dem/.pfrm/.efrm file. Or enter path manually:");
+                Console.WriteLine("Drag & drop .dem/.zip/.pfrm/.efrm file. Or enter path manually:");
             }
 
             if (!filefound && !SKIP_RESULTS)
@@ -3208,10 +3314,32 @@ namespace DemoScanner.DG
                 return;
             }
 #endif
-            if (!CurrentDemoFilePath.ToLower().EndsWith(".dem"))
+            bool isZip = CurrentDemoFilePath.ToLower().EndsWith(".zip");
+            if (!CurrentDemoFilePath.ToLower().EndsWith(".dem") && !isZip)
             {
-                Console.WriteLine("[ERROR] INVALID FILE EXTENSION!");
+                var tmpcolor = Console.ForegroundColor;
+                Console.ForegroundColor = ConsoleColor.Red;
+                if (IsRussia)
+                {
+                    Console.WriteLine("[ERROR] Неверное расширение файла!");
+                }
+                else
+                {
+                    Console.WriteLine("[ERROR] Invalid file extension!");
+                }
+                Console.ForegroundColor = tmpcolor;
                 return;
+            }
+
+            byte[] zipDemoData = null;
+            string zipDemoName = "";
+            if (isZip)
+            {
+                zipDemoData = ReadDemoFromZip(CurrentDemoFilePath, out zipDemoName);
+                if (zipDemoData == null)
+                {
+                    return;
+                }
             }
 
             StartScanTime = DateTime.Now;
@@ -3264,7 +3392,9 @@ namespace DemoScanner.DG
                 }
             }
 
-            CurrentDemoFile = GoldSourceParser.ReadGoldSourceDemo(CurrentDemoFilePath);
+            CurrentDemoFile = zipDemoData != null
+                ? GoldSourceParser.ReadGoldSourceDemo(zipDemoData)
+                : GoldSourceParser.ReadGoldSourceDemo(CurrentDemoFilePath);
             if (File.Exists(CurrentDemoFilePath.Remove(CurrentDemoFilePath.Length - 3) + "log"))
             {
                 if (File.Exists(CurrentDemoFilePath.Remove(CurrentDemoFilePath.Length - 3) + "log.bak"))
@@ -3305,8 +3435,9 @@ namespace DemoScanner.DG
             ViewDemoHelperComments = new BinaryWriter(new MemoryStream());
             ViewDemoHelperComments.Write(1751611137);
             ViewDemoHelperComments.Write(0);
-            Console.WriteLine("DEMO " + Path.GetFileName(CurrentDemoFilePath));
-            DemoName = Truncate(Path.GetFileName(CurrentDemoFilePath), 25);
+            string demoFileName = zipDemoName.Length > 0 ? zipDemoName : Path.GetFileName(CurrentDemoFilePath);
+            Console.WriteLine("DEMO " + demoFileName);
+            DemoName = Truncate(demoFileName, 25);
 
             Console.ForegroundColor = ConsoleColor.Red;
             if (CurrentDemoFile.Header.DemoProtocol == 3)
@@ -3597,6 +3728,8 @@ namespace DemoScanner.DG
 
                     if (frameindex > 0)
                     {
+                        //TODO FIX ME?
+                        /*
                         var prevFrame = CurrentDemoFile.DirectoryEntries[index].Frames[frameindex - 1];
                         bool NeedCheck = false;
                         switch (prevFrame.Key.Type)
@@ -3698,6 +3831,7 @@ namespace DemoScanner.DG
                                 TotalTimeDelayWarns = (int)(TotalTimeDelayWarns * 0.8f);
                             }
                         }
+                        */
                     }
 
                     CurrentFrameIdWeapon++;
@@ -4917,6 +5051,9 @@ namespace DemoScanner.DG
                                     {
                                         FrameErrors = LastOutgoingSequence = LastIncomingAcknowledged = LastIncomingSequence = 0;
                                         LASTFRAMEISCLIENTDATA = false;
+                                        ResetTimeSpeedsWindow();
+                                        ResetTimeSpeedsStreaks();
+                                        TimeSpeedsServerTimescaleSeen = false;
                                         if (DUMP_ALL_FRAMES)
                                         {
                                             subnode.Text += "End of the DirectoryEntry!";
@@ -5071,6 +5208,8 @@ namespace DemoScanner.DG
                                         LastKnowRealTime = CurrentTime;
                                         CurrentTime += newtime;
                                     }
+
+                                    TimeSpeedsSvcTimeUpdated = false;
 
                                     try
                                     {
@@ -5538,6 +5677,8 @@ namespace DemoScanner.DG
 
                                     CurrentFrameAlive = UserAlive;
                                     RealAlive = CurrentFrameAlive && PreviousFrameAlive;
+
+                                    CheckTimeSpeeds(nf);
 
                                     //Console.WriteLine((RealAlive ? "ALIVE!" : "DEAD!") + "at " + CurrentTimeString);
 
@@ -9085,6 +9226,8 @@ namespace DemoScanner.DG
                             "[THIRD PERSON TYPE X] - Вид от третьего лица, может быть читом, или сервер-плагином");
                         DemoScanner_AddInfo("[TRIGGER TYPE X] - Триггер бот");
                         DemoScanner_AddInfo("[SPEED/SLOWMOTION HACK] - Обнаружено ускорение/замедление времени у игрока");
+                        DemoScanner_AddInfo("[SPEEDHACK TYPE 2] - Спидхак, ускорение времени");
+                        DemoScanner_AddInfo("[SLOWMOTION HACK TYPE 2] - Слоумо, замедление времени");
                         DemoScanner_AddInfo("[BETA] - Находится на бета тестировании, проверять в игре!");
 
                         DemoScanner_AddInfo("Внимание! Сканер не видит некоторые современные читы!");
@@ -9143,6 +9286,8 @@ namespace DemoScanner.DG
                             "[THIRD PERSON TYPE X] - Third person hack, can be part of hack, or server plugin");
                         DemoScanner_AddInfo("[TRIGGER TYPE X] - Trigger bot");
                         DemoScanner_AddInfo("[SPEED/SLOWMOTION HACK TYPE] - Speed/Slowmotion detected");
+                        DemoScanner_AddInfo("[SPEEDHACK TYPE 2] - Speedhack, time acceleration");
+                        DemoScanner_AddInfo("[SLOWMOTION HACK TYPE 2] - Slowmotion, time slowdown");
                         DemoScanner_AddInfo("[BETA] - This warn in beta test mode. Please check it ingame!");
 
                         DemoScanner_AddInfo("Attention! Scanner does not detect some modern cheats!");
@@ -10240,6 +10385,20 @@ namespace DemoScanner.DG
                     Console.WriteLine("ServerName:" + ServerName);
                     Console.WriteLine("MapName:" + MapName);
                     Console.WriteLine("GameDir:" + GameDir);
+                    string timescaleHistory = "";
+                    if (TimeSpeedsServerTimescaleHistory.Count > 0)
+                    {
+                        timescaleHistory = " [";
+                        for (int i = 0; i < TimeSpeedsServerTimescaleHistory.Count; i++)
+                        {
+                            if (i > 0)
+                                timescaleHistory += ", ";
+                            timescaleHistory += TimeSpeedsServerTimescaleHistory[i].ToString("F2");
+                        }
+                        timescaleHistory += "]";
+                    }
+                    Console.WriteLine("Server timescale changed (svc_timescale): " +
+                        (TimeSpeedsServerTimescaleCount > 0 ? "YES x" + TimeSpeedsServerTimescaleCount + timescaleHistory : "no"));
 
                     if (sv_minrate != -1)
                     {
@@ -10550,6 +10709,265 @@ namespace DemoScanner.DG
         {
             usagesrccode++;
             return SourceCode.Length != 51 ? throw new Exception("ANAL ERROR") : SourceCode;
+        }
+
+        public static void ResetTimeSpeedsWindow()
+        {
+            TimeSpeedsWindowStarted = false;
+            TimeSpeedsSvcTimeUpdated = false;
+            TimeSpeedsWindowDemoTime = 0.0f;
+            TimeSpeedsWindowSvcTime = 0.0f;
+            TimeSpeedsLastSvcTime = 0.0f;
+            TimeSpeedsMaxSvcGap = 0.0f;
+            TimeSpeedsMaxDemoGap = 0.0f;
+            TimeSpeedsLastDemoTime = 0.0f;
+            TimeSpeedsMinOutSequence = 0;
+            TimeSpeedsMaxOutSequence = 0;
+            TimeSpeedsLastOutSequence = 0;
+            TimeSpeedsUniqueCmds = 0;
+            TimeSpeedsMsecSum = 0.0f;
+            TimeSpeedsKnownMsecSum = 0.0f;
+            TimeSpeedsKnownMsecMax = 0.0f;
+            TimeSpeedsLastCmdTime = 0.0f;
+            TimeSpeedsFmtSum = 0.0f;
+            TimeSpeedsFmtFrames = 0;
+            TimeSpeedsMsecFmtHigh = 0;
+            TimeSpeedsFrames = 0;
+            TimeSpeedsZeroMsecFrames = 0;
+        }
+
+        public static void ResetTimeSpeedsStreaks()
+        {
+            TimeSpeedsSpeedStreak = 0;
+            TimeSpeedsSlowStreak = 0;
+            TimeSpeedsLastReportTime = 0.0f;
+        }
+
+        private static void StartTimeSpeedsWindow(GoldSource.NetMsgFrame nf)
+        {
+            TimeSpeedsWindowStarted = true;
+            TimeSpeedsWindowDemoTime = CurrentTime2;
+            TimeSpeedsWindowSvcTime = CurrentTimeSvc;
+            TimeSpeedsLastSvcTime = CurrentTimeSvc;
+            TimeSpeedsMaxSvcGap = 0.0f;
+            TimeSpeedsMaxDemoGap = 0.0f;
+            TimeSpeedsLastDemoTime = CurrentTime2;
+            TimeSpeedsMinOutSequence = nf.OutgoingSequence;
+            TimeSpeedsMaxOutSequence = nf.OutgoingSequence;
+            TimeSpeedsLastOutSequence = nf.OutgoingSequence;
+            TimeSpeedsUniqueCmds = 1;
+            TimeSpeedsMsecSum = nf.UCmd.Msec / 1000.0f;
+            TimeSpeedsKnownMsecSum = 0.0f;
+            TimeSpeedsKnownMsecMax = 0.0f;
+            TimeSpeedsLastCmdTime = nf.RParms.Time;
+            TimeSpeedsFmtSum = nf.RParms.Frametime > 0.0f && nf.RParms.Frametime < 1.0f ? nf.RParms.Frametime : 0.0f;
+            TimeSpeedsFmtFrames = TimeSpeedsFmtSum > 0.0f ? 1 : 0;
+            TimeSpeedsMsecFmtHigh = TimeSpeedsFmtSum > 0.0f && nf.UCmd.Msec / 1000.0f > nf.RParms.Frametime * 1.5f ? 1 : 0;
+            TimeSpeedsFrames = 1;
+            TimeSpeedsZeroMsecFrames = nf.UCmd.Msec == 0 ? 1 : 0;
+        }
+
+        public static void CheckTimeSpeeds(GoldSource.NetMsgFrame nf)
+        {
+            if (!TimeSpeedsSvcTimeUpdated)
+                return;
+
+            if (abs(CurrentTimeSvc) <= EPSILON || abs(CurrentTime2) <= EPSILON)
+                return;
+
+            if (nf.RParms.Paused != 0 || nf.RParms.Intermission != 0 || IsPlayerFrozen() ||
+                !RealAlive || nf.RParms.Health <= 0 || nf.RParms.Spectator != 0 ||
+                nf.RParms.Viewentity != nf.RParms.Playernum + 1)
+            {
+                ResetTimeSpeedsWindow();
+                ResetTimeSpeedsStreaks();
+                return;
+            }
+
+            if (!TimeSpeedsWindowStarted)
+            {
+                StartTimeSpeedsWindow(nf);
+                return;
+            }
+
+            float svcGap = CurrentTimeSvc - TimeSpeedsLastSvcTime;
+
+            if (CurrentTimeSvc + 0.5f < TimeSpeedsLastSvcTime ||
+                svcGap > 5.0f ||
+                CurrentTime2 + 0.5f < TimeSpeedsWindowDemoTime ||
+                nf.OutgoingSequence + 5 < TimeSpeedsLastOutSequence)
+            {
+                ResetTimeSpeedsWindow();
+                ResetTimeSpeedsStreaks();
+                StartTimeSpeedsWindow(nf);
+                return;
+            }
+
+            if (CurrentTimeSvc <= TimeSpeedsLastSvcTime)
+                return;
+
+            if (svcGap > TimeSpeedsMaxSvcGap)
+                TimeSpeedsMaxSvcGap = svcGap;
+
+            float demoGap = CurrentTime2 - TimeSpeedsLastDemoTime;
+            if (demoGap > TimeSpeedsMaxDemoGap)
+                TimeSpeedsMaxDemoGap = demoGap;
+            TimeSpeedsLastDemoTime = CurrentTime2;
+
+            TimeSpeedsLastSvcTime = CurrentTimeSvc;
+            TimeSpeedsFrames++;
+
+            if (nf.RParms.Frametime > 0.0f && nf.RParms.Frametime < 1.0f)
+            {
+                TimeSpeedsFmtSum += nf.RParms.Frametime;
+                TimeSpeedsFmtFrames++;
+                if (nf.UCmd.Msec / 1000.0f > nf.RParms.Frametime * 1.5f)
+                    TimeSpeedsMsecFmtHigh++;
+            }
+
+            if (nf.OutgoingSequence > TimeSpeedsLastOutSequence)
+            {
+                bool fresh = nf.OutgoingSequence == TimeSpeedsLastOutSequence + 1 &&
+                             nf.RParms.Time > TimeSpeedsLastCmdTime;
+                if (fresh)
+                {
+                    float cmdMsec = nf.UCmd.Msec / 1000.0f;
+                    TimeSpeedsKnownMsecSum += cmdMsec;
+                    TimeSpeedsKnownMsecMax = Math.Max(TimeSpeedsKnownMsecMax, cmdMsec);
+                }
+                TimeSpeedsUniqueCmds++;
+                TimeSpeedsMsecSum += nf.UCmd.Msec / 1000.0f;
+                if (nf.UCmd.Msec == 0)
+                    TimeSpeedsZeroMsecFrames++;
+                TimeSpeedsLastOutSequence = nf.OutgoingSequence;
+                if (nf.OutgoingSequence > TimeSpeedsMaxOutSequence)
+                    TimeSpeedsMaxOutSequence = nf.OutgoingSequence;
+            }
+
+            TimeSpeedsLastCmdTime = nf.RParms.Time;
+
+            float svcSpan = CurrentTimeSvc - TimeSpeedsWindowSvcTime;
+            if (svcSpan < 2.5f)
+                return;
+
+            float demoSpan = CurrentTime2 - TimeSpeedsWindowDemoTime;
+            int outSeqSpan = TimeSpeedsMaxOutSequence - TimeSpeedsMinOutSequence;
+            float avgMsec = TimeSpeedsUniqueCmds > 0
+                ? TimeSpeedsMsecSum / TimeSpeedsUniqueCmds
+                : 0.0f;
+            float simEst = outSeqSpan * avgMsec;
+            float ratioSim = svcSpan > EPSILON ? simEst / svcSpan : 0.0f;
+            float ratioTime = svcSpan > EPSILON ? demoSpan / svcSpan : 0.0f;
+            float avgFmt = TimeSpeedsFmtFrames > 0 ? TimeSpeedsFmtSum / TimeSpeedsFmtFrames : 0.0f;
+            float ratioMsecFmt = avgFmt > EPSILON && avgMsec > 0.0f ? avgMsec / avgFmt : 0.0f;
+            float msecFmtHighFrac = TimeSpeedsFmtFrames > 0 ? (float)TimeSpeedsMsecFmtHigh / TimeSpeedsFmtFrames : 0.0f;
+            float zeroMsecFrac = TimeSpeedsUniqueCmds > 0
+                ? (float)TimeSpeedsZeroMsecFrames / TimeSpeedsUniqueCmds
+                : 1.0f;
+
+            float avgMsecMs = avgMsec * 1000.0f;
+            float avgFmtMs = avgFmt * 1000.0f;
+
+            bool noMsec = TimeSpeedsUniqueCmds < 5 ||
+                          (zeroMsecFrac > 0.8f && outSeqSpan < 10);
+
+            float avgDemoGap = TimeSpeedsFrames > 1 ? demoSpan / (TimeSpeedsFrames - 1) : 0.0f;
+            float maxDemoGap = Math.Max(0.5f, avgDemoGap * 10.0f);
+            bool validWindow = svcSpan >= 2.0f &&
+                               TimeSpeedsMaxSvcGap <= 0.5f &&
+                               TimeSpeedsMaxDemoGap <= maxDemoGap &&
+                               TimeSpeedsFrames >= 30 &&
+                               TimeSpeedsUniqueCmds >= 10 &&
+                               outSeqSpan > 0;
+
+            if (validWindow && TimeSpeedsServerTimescaleSeen)
+                validWindow = false;
+
+            if (validWindow)
+            {
+                bool msecSpeed = !noMsec &&
+                                 ratioSim > 1.2f &&
+                                 avgMsecMs > 12.0f &&
+                                 ratioMsecFmt > 1.2f;
+                bool clockSpeed = !noMsec && ratioTime > 1.4f && ratioSim > 1.2f;
+                float knownSim = Math.Max(0.0f, TimeSpeedsKnownMsecSum - TimeSpeedsKnownMsecMax);
+                float knownRatio = knownSim / svcSpan;
+                bool cmdSpeed = knownRatio > 1.2f;
+                bool speedWindow = msecSpeed || clockSpeed || cmdSpeed;
+                bool strongSpeed = (msecSpeed && ratioSim > 1.35f) || clockSpeed ||
+                                   (cmdSpeed && knownRatio > 1.35f);
+
+                if (speedWindow)
+                    TimeSpeedsSpeedStreak++;
+                else
+                    TimeSpeedsSpeedStreak = 0;
+
+                if (speedWindow)
+                    TimeSpeedsSlowStreak = 0;
+
+                if ((strongSpeed || TimeSpeedsSpeedStreak >= 2) &&
+                    (TimeSpeedsLastReportTime <= 0.0f ||
+                     abs(CurrentTime - TimeSpeedsLastReportTime) > 5.0f))
+                {
+                    DemoScanner_AddWarn(
+                        "[BETA] [SPEEDHACK TYPE 2] x" + ratioSim.ToString("F2") + " (" +
+                        simEst.ToString("F2") + "s/" + svcSpan.ToString("F2") + "s) at (" +
+                        LastKnowRealTime + "):" + LastKnowTimeString, true, true, strongSpeed);
+                    TimeSpeedsLastReportTime = CurrentTime;
+                    TimeSpeedsSpeedStreak = 0;
+                    TimeSpeedsSlowStreak = 0;
+                }
+
+                bool msecSlow = !speedWindow &&
+                                zeroMsecFrac < 0.05f &&
+                                ratioSim < 0.8f &&
+                                avgFmtMs > 0.0f &&
+                                avgFmtMs - avgMsecMs >= 1.5f;
+                bool clockSlow = !speedWindow && ratioTime < 0.7f && ratioSim < 0.9f;
+                bool renderSlow = !speedWindow &&
+                                  TimeSpeedsFmtFrames * 5 >= TimeSpeedsFrames * 4 &&
+                                  msecFmtHighFrac >= 0.5f;
+                bool scalarSlow = !speedWindow &&
+                                  ratioSim < 0.55f &&
+                                  avgMsecMs >= 0.2f && avgFmtMs >= 1.0f &&
+                                  ratioMsecFmt < 0.5f;
+                bool framedropSlow = !speedWindow &&
+                                     zeroMsecFrac < 0.05f &&
+                                     ratioSim < 0.55f &&
+                                     ratioTime > 0.8f && ratioTime < 1.25f &&
+                                     avgMsecMs >= 3.0f && avgFmtMs >= 3.0f;
+                bool slowWindow = msecSlow || clockSlow || renderSlow || scalarSlow || framedropSlow;
+                bool strongSlow = msecSlow || clockSlow || scalarSlow || framedropSlow ||
+                                  (renderSlow && msecFmtHighFrac >= 0.8f);
+
+                if (slowWindow)
+                    TimeSpeedsSlowStreak++;
+                else if (TimeSpeedsSlowStreak > 0)
+                    TimeSpeedsSlowStreak--;
+
+                if ((strongSlow || TimeSpeedsSlowStreak >= 2) &&
+                    (TimeSpeedsLastReportTime <= 0.0f ||
+                     abs(CurrentTime - TimeSpeedsLastReportTime) > 5.0f))
+                {
+                    string slowText = ratioSim < 0.8f
+                        ? "x" + ratioSim.ToString("F2") + " (" + simEst.ToString("F2") + "s/" + svcSpan.ToString("F2") + "s)"
+                        : "msec/frametime x" + ratioMsecFmt.ToString("F2") + " (" + avgMsecMs.ToString("F0") + "/" + avgFmtMs.ToString("F0") + " ms)";
+                    DemoScanner_AddWarn(
+                        "[BETA] [SLOWMOTION HACK TYPE 2] " + slowText + " at (" +
+                        LastKnowRealTime + "):" + LastKnowTimeString, true, true);
+                    TimeSpeedsLastReportTime = CurrentTime;
+                    TimeSpeedsSlowStreak = 0;
+                }
+            }
+            else
+            {
+                if (TimeSpeedsSpeedStreak > 0)
+                    TimeSpeedsSpeedStreak--;
+                if (TimeSpeedsSlowStreak > 0)
+                    TimeSpeedsSlowStreak--;
+            }
+
+            ResetTimeSpeedsWindow();
         }
 
         private static void ParseGameData(HalfLifeDemoParser halfLifeDemoParser, byte[] msgBytes, int frame_offset)
@@ -11978,7 +12396,10 @@ namespace DemoScanner.DG
             AddMessageHandler((byte)MessageId.svc_voiceinit, MessageVoiceInit);
             AddMessageHandler((byte)MessageId.svc_voicedata, MessageVoiceData);
             AddMessageHandler((byte)MessageId.svc_sendextrainfo, MessageSendExtraInfo);
+            /*
             AddMessageHandler((byte)MessageId.svc_timescale, 4);
+            */
+            AddMessageHandler((byte)MessageId.svc_timescale, MessageTimeScale);
             AddMessageHandler((byte)MessageId.svc_resourcelocation, MessageResourceLocation);
             AddMessageHandler((byte)MessageId.svc_sendcvarvalue, MessageSendCvarValue);
             AddMessageHandler((byte)MessageId.svc_sendcvarvalue2, MessageSendCvarValue2);
@@ -12467,7 +12888,29 @@ namespace DemoScanner.DG
             DelaySvcTime_History.Add(time - CurrentTimeSvc);
             DelaySvcTime_History.RemoveAt(0);
             CurrentTimeSvc = time;
+            TimeSpeedsSvcTimeUpdated = true;
             SVC_TIMEMSGID = DemoScanner.MessageId;
+        }
+
+        public void MessageTimeScale()
+        {
+            float scale = BitBuffer.ReadSingle();
+            TimeSpeedsServerTimescaleHistory.Add(scale);
+            if (TimeSpeedsServerTimescaleHistory.Count > 3)
+                TimeSpeedsServerTimescaleHistory.RemoveAt(0);
+            if (abs(scale - 1.0f) > 0.01f)
+            {
+                TimeSpeedsServerTimescaleSeen = true;
+                TimeSpeedsServerTimescaleCount++;
+            }
+            else
+            {
+                TimeSpeedsServerTimescaleSeen = false;
+            }
+            if (DUMP_ALL_FRAMES)
+            {
+                OutDumpString += "[svc_timescale " + scale + "]";
+            }
         }
 
         public void MessageSound()

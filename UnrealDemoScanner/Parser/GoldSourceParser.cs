@@ -780,6 +780,11 @@ namespace DemoScanner.DemoStuff.GoldSource
         /// <returns></returns>
         public static GoldSourceDemoInfo ReadGoldSourceDemo(string s)
         {
+            return ReadGoldSourceDemo(File.ReadAllBytes(s));
+        }
+
+        public static GoldSourceDemoInfo ReadGoldSourceDemo(byte[] demoData)
+        {
             var gDemo = new GoldSourceDemoInfo
             {
                 Header = new GoldSource.DemoHeader(),
@@ -788,7 +793,7 @@ namespace DemoScanner.DemoStuff.GoldSource
             };
             try
             {
-                using (var br = new BinaryReader(new MemoryStream(File.ReadAllBytes(s))))
+                using (var br = new BinaryReader(new MemoryStream(demoData)))
                 {
                     //var s1 = new System.Diagnostics.Stopwatch();
                     //s1.Start();

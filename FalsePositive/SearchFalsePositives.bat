@@ -1,1 +1,0 @@
-for /r %%v in (*.dem) do START ..\Release\UnrealDemoScanner.exe -cmd4 "%%v"

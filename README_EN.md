@@ -58,6 +58,7 @@ Differences from ViewDemoHelper:
 - **-dump** — saves the entire demo file in human readable text format, making it possible to read the demo file as text, can be used to analyze cheat programs without modifying the scanner's source code
 - **-debug** — outputs debug information
 - **-alive** — marks the player as alive at the beginning of the demo (forcefully)
+- A **.zip** containing exactly one **.dem** is supported (scanned as a regular demo)
  
 ## False Positives
 ##### [WARNING] Alerts 
